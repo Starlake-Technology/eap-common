@@ -36,7 +36,41 @@ Warnings/findings remain visible but are not automatically validation errors.
 See the [shared workflow contract](https://github.com/Starlake-Technology/eap-common#reusable-workflows)
 for permissions, fork/Dependabot limitations and upgrades.
 
-## Validate locally
+## Standalone LikeC4 development
+
+The native model can be validated, built and previewed without the EAP platform,
+Docker, a licence or private registry access. Install Node.js >=22.23.3 (a
+supported LTS release is recommended), then run from this repository root:
+
+```sh
+npm ci
+npm run validate
+npm run build
+npm run preview
+```
+
+Open the local URL printed by the preview command. The static website is written
+to `dist/`. For live reload while editing `.c4` files, use `npm run dev` and open
+http://127.0.0.1:5173; stop either server with Ctrl+C. Both servers listen on
+loopback only. To change the development port, use `npm run dev -- --port 5174`.
+
+All four commands load only `model/`, including nested decision sources and
+their narratives. Proposed overlays under `scenarios/` are deliberately excluded
+from the baseline preview. If `platform.json` uses a different model path,
+update these script paths to match it. The pinned public `likec4` dependency and
+committed lockfile make installation reproducible; review version upgrades
+alongside the LikeC4 version used by the approved EAP release.
+
+LikeC4 checks native syntax, semantics and diagram layouts. It does **not**
+validate EAP metamodel fields, governance, scenarios, queries or feature/pack
+contracts, and its viewer does not implement EAP dashboards, surveys or runtime
+workflows. These remain platform features; keep the full CI checks below.
+Installation needs access to the public npm registry; the local commands need
+no platform connection afterward. Externally linked icons/images may still
+need network access. Do not commit `node_modules/` or `dist/`, or publish the
+generated site without reviewing it for sensitive architecture data.
+
+## Full EAP validation locally
 
 Authenticate to the private registry and use the same release as CI:
 
