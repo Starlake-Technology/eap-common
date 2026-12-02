@@ -1,0 +1,42 @@
+services:
+  eap:
+    image: ${EAP_IMAGE:?Set the approved EAP image digest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${EAP_PORT:-3000}:3000"
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      AUTH_MODE: oidc
+      MODEL_ROOT: /workspace
+      PLATFORM_CONFIG: /workspace/platform.json
+      DB_PATH: /app/platform/.data/platform.db
+      OIDC_ISSUER: ${OIDC_ISSUER:?Set the OIDC issuer}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set the OIDC client ID}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?Set the OIDC client secret}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:?Set the HTTPS callback URI}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:?Set the verified initial administrator email}
+      PUBLIC_URL: ${PUBLIC_URL:?Set the external HTTPS URL}
+      PUBLIC_ORIGINS: ${PUBLIC_ORIGINS:?Set the external HTTPS origin}
+      TOKEN_PEPPER: ${TOKEN_PEPPER:?Set a persistent high-entropy token pepper}
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace
+        read_only: true
+      - type: volume
+        source: eap-data
+        target: /app/platform/.data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "--input-type=module", "-e", "const r=await fetch('http://127.0.0.1:3000/api/v1/health',{signal:AbortSignal.timeout(5000)});if(!r.ok||(await r.json()).status!=='ready')process.exit(1)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 180s
+      retries: 5
+
+volumes:
+  eap-data:

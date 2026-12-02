@@ -1,0 +1,33 @@
+name: Model checks
+
+on:
+  push:
+    branches: [architecture/workspace]
+  pull_request:
+    branches: [architecture/workspace]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: model-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    uses: Starlake-Technology/eap-common/.github/workflows/validate-model.yml@__COMMON_REF__
+    with:
+      image: ${{ vars.EAP_IMAGE }}
+      registry-username: ${{ vars.EAP_REGISTRY_USERNAME }}
+    secrets:
+      registry-token: ${{ secrets.EAP_REGISTRY_TOKEN }}
+  verify:
+    needs: validate
+    uses: Starlake-Technology/eap-common/.github/workflows/verify-model.yml@__COMMON_REF__
+    with:
+      image: ${{ vars.EAP_IMAGE }}
+      registry-username: ${{ vars.EAP_REGISTRY_USERNAME }}
+    secrets:
+      registry-token: ${{ secrets.EAP_REGISTRY_TOKEN }}

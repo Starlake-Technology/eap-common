@@ -1,0 +1,152 @@
+name: Verify EAP runtime
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Approved EAP image pinned to a GHCR sha256 digest
+        required: true
+        type: string
+      workspace:
+        description: Model workspace directory relative to the caller checkout
+        default: .
+        type: string
+      registry-username:
+        description: Machine account for registry-token (defaults to github.actor)
+        default: ''
+        type: string
+    secrets:
+      registry-token:
+        description: Optional read:packages token; otherwise uses the caller GITHUB_TOKEN
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check image and workspace inputs
+        id: inputs
+        env:
+          IMAGE: ${{ inputs.image }}
+          INPUT_WORKSPACE: ${{ inputs.workspace }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$IMAGE" =~ ^ghcr\.io/starlake-technology/eap@sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::image must be an approved ghcr.io/starlake-technology/eap@sha256:<64 hex digits> reference." >&2
+            exit 1
+          fi
+          if [[ "$INPUT_WORKSPACE" = /* ]]; then
+            echo "::error::workspace must be relative to the checkout." >&2
+            exit 1
+          fi
+          workspace="$(realpath -e -- "$GITHUB_WORKSPACE/$INPUT_WORKSPACE")"
+          if [[ "$workspace" != "$GITHUB_WORKSPACE" && "$workspace" != "$GITHUB_WORKSPACE/"* ]] ||
+             [[ "$workspace" == *$'\n'* || "$workspace" == *,* || ! -f "$workspace/platform.json" ]]; then
+            echo "::error::workspace must stay within the checkout and contain platform.json; commas/newlines are unsupported." >&2
+            exit 1
+          fi
+          echo "workspace=$workspace" >> "$GITHUB_OUTPUT"
+      - name: Authenticate to the private platform registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ inputs.registry-username || github.actor }}
+          password: ${{ secrets.registry-token || github.token }}
+      - name: Pull the approved platform image
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: docker pull "$IMAGE"
+      - name: Verify startup, model APIs, frontend and restart
+        env:
+          IMAGE: ${{ inputs.image }}
+          WORKSPACE: ${{ steps.inputs.outputs.workspace }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          container="eap-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            status=$?
+            trap - EXIT
+            if docker container inspect "$container" > /dev/null 2>&1; then
+              if [[ "$status" -ne 0 ]]; then
+                docker logs --tail 200 "$container" >&2
+              fi
+              docker rm --force --volumes "$container"
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          docker run --detach --name "$container" --network none \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,source=$WORKSPACE,target=/workspace,readonly" \
+            --mount type=volume,target=/app/platform/.data \
+            -e MODEL_ROOT=/workspace -e PLATFORM_CONFIG=/workspace/platform.json \
+            -e AUTH_MODE=dev -e HOST=127.0.0.1 -e PORT=3000 \
+            "$IMAGE"
+          wait_ready() {
+            local deadline=$((SECONDS + 360))
+            while (( SECONDS < deadline )); do
+              if docker exec "$container" node --input-type=module -e '
+                const r = await fetch("http://127.0.0.1:3000/api/v1/health", { signal: AbortSignal.timeout(3000) })
+                if (!r.ok) throw Error(`Health HTTP ${r.status}`)
+                const health = await r.json()
+                if (health.status !== "ready" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(health.modelVersion?.sha))
+                  throw Error("Runtime not ready or model version missing")
+                console.log(health.modelVersion.sha)
+              ' > "$RUNNER_TEMP/eap-health-sha" 2> "$RUNNER_TEMP/eap-health-error"; then
+                cat "$RUNNER_TEMP/eap-health-sha"
+                return 0
+              fi
+              if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != true ]]; then
+                echo "::error::Runtime exited before readiness." >&2
+                return 1
+              fi
+              sleep 3
+            done
+            cat "$RUNNER_TEMP/eap-health-error" >&2
+            echo "::error::Runtime did not become ready within 360 seconds." >&2
+            return 1
+          }
+          version="$(wait_ready)"
+          docker exec "$container" node --input-type=module -e '
+            import assert from "node:assert/strict"
+            const base = "http://127.0.0.1:3000"
+            let version
+            for (const path of ["/api/v1/model", "/api/v1/model/native"]) {
+              const r = await fetch(base + path, { signal: AbortSignal.timeout(15000) })
+              assert.equal(r.status, 200, path)
+              assert.match(r.headers.get("content-type") ?? "", /application\/json/, path)
+              const data = await r.json()
+              assert.ok(data.modelVersion?.sha, `${path}: missing model version`)
+              version ??= data.modelVersion.sha
+              assert.equal(data.modelVersion.sha, version)
+              if (path.endsWith("/native"))
+                assert.ok(Object.keys(data.model?.elements ?? {}).length > 0, "Empty native model")
+            }
+            const frontend = await fetch(base, { signal: AbortSignal.timeout(15000) })
+            assert.equal(frontend.status, 200)
+            assert.match(frontend.headers.get("content-type") ?? "", /text\/html/)
+            const html = await frontend.text()
+            const asset = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1]
+            assert.ok(asset, "Missing built frontend JavaScript")
+            const bundle = await fetch(base + asset, { signal: AbortSignal.timeout(15000) })
+            assert.equal(bundle.status, 200, "Frontend bundle unavailable")
+            assert.match(bundle.headers.get("content-type") ?? "", /javascript/)
+            console.log("Model APIs and built frontend verified.")
+          '
+          docker restart --time 10 "$container"
+          restarted_version="$(wait_ready)"
+          if [[ "$version" != "$restarted_version" ]]; then
+            echo "::error::Model version changed across restart." >&2
+            exit 1
+          fi
+          echo "Runtime startup, model APIs, frontend and restart persistence passed using \`$IMAGE\`." >> "$GITHUB_STEP_SUMMARY"

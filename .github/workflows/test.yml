@@ -1,0 +1,29 @@
+name: Common tooling tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test starter generation and failure handling
+        run: node --test tests/*.test.mjs
+      - name: Lint reusable and maintenance workflows
+        run: |
+          docker run --rm --network none \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" \
+            --workdir /repo rhysd/actionlint:1.7.7 -color
