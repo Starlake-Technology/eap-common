@@ -67,6 +67,9 @@ test('generates a clean workspace with pinned CI, hidden templates and preserved
   assert.equal(git('rev-list', '--count', 'HEAD'), '1')
   assert.equal(await readFile(join(f.target, 'AGENTS.md'), 'utf8'), 'Platform authoring guide\n')
   assert.ok((await readdir(f.target)).includes('.env.example'))
+  const manifest = JSON.parse(await readFile(join(f.target, 'package.json'), 'utf8'))
+  const lock = JSON.parse(await readFile(join(f.target, 'package-lock.json'), 'utf8'))
+  assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies)
   const workflow = await readFile(join(f.target, '.github/workflows/model.yml'), 'utf8')
   const ref = f.git('rev-parse', 'HEAD')
   assert.equal(workflow.split(`@${ref}`).length - 1, 2)
@@ -79,8 +82,44 @@ test('generates a clean workspace with pinned CI, hidden templates and preserved
   assert.ok(calls[1].includes('--read-only'))
   assert.equal(calls[1][calls[1].indexOf('--mount') + 1].endsWith(',readonly'), true)
   await writeFile(join(f.target, '.env'), 'TOKEN_PEPPER=not-a-real-secret\n')
+  await mkdir(join(f.target, 'dist'))
+  await writeFile(join(f.target, 'dist/index.html'), '<html>Model data</html>')
+  await mkdir(join(f.target, 'node_modules'))
+  await writeFile(join(f.target, 'node_modules/local-cache'), 'Generated dependency')
   assert.equal(git('status', '--porcelain'), '')
   assert.deepEqual(await readdir(f.temporary), [])
+})
+
+test('generated local commands use only the native model and propagate CLI failures', async t => {
+  const f = await fixture(t)
+  const generated = f.run()
+  assert.equal(generated.status, 0, generated.stderr)
+  const bin = join(f.target, 'node_modules/.bin')
+  await mkdir(bin, { recursive: true })
+  const cli = join(bin, 'likec4')
+  await writeFile(cli, `#!/usr/bin/env node
+console.log(JSON.stringify(process.argv.slice(2)))
+process.exit(Number(process.env.CLI_EXIT || 0))
+`)
+  await chmod(cli, 0o755)
+  const expected = {
+    validate: ['validate', './model'],
+    build: ['build', './model', '-o', './dist'],
+    dev: ['start', './model', '--listen', '127.0.0.1'],
+    preview: ['preview', './model', '-o', './dist', '--listen', '127.0.0.1'],
+  }
+  for (const [script, args] of Object.entries(expected)) {
+    const result = spawnSync('npm', ['run', '--silent', script], {
+      cwd: f.target, encoding: 'utf8',
+      env: { ...process.env, LIKEC4_WORKSPACE: '/not-the-baseline' },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(JSON.parse(result.stdout.trim()), args)
+  }
+  const failed = spawnSync('npm', ['run', '--silent', 'validate'], {
+    cwd: f.target, encoding: 'utf8', env: { ...process.env, CLI_EXIT: '7' },
+  })
+  assert.equal(failed.status, 7)
 })
 
 test('refuses existing files, including hidden files, before invoking Docker', async t => {

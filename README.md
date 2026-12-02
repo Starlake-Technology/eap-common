@@ -44,6 +44,22 @@ the generated files before pushing. Commit signing is left to your Git policy.
 The common repository itself is a library, not a GitHub "Use this template"
 repository: generating the starter avoids copying its maintenance code.
 
+## Standalone model tooling
+
+The starter includes a private [package.json](templates/model-repository/package.json)
+and lockfile with the public LikeC4 CLI pinned to the platform-compatible version.
+From a generated model repository, Node.js >=22.23.3 and `npm ci` are sufficient
+to run `npm run validate`, `npm run build`, `npm run dev` (live reload), and
+`npm run preview` (the static build). No EAP image, licence, platform source or
+private registry access is needed for these commands.
+
+For an existing model repository, copy `package.json` and `package-lock.json`
+from `templates/model-repository/`, merge its `.gitignore` entries, and follow
+the [standalone development guide](templates/model-repository/README.md#standalone-likec4-development).
+The scripts load `model/` only, leaving scenario overlays out of the baseline.
+Keep full EAP validation and runtime verification: native LikeC4 validation
+does not replace the platform's six validators.
+
 ## Reusable workflows
 
 | Workflow | Purpose |
