@@ -33,10 +33,13 @@ if (args.includes('init-workspace')) {
   const workspace = mount.match(/source=([^,]+)/)[1]
   fs.mkdirSync(path.join(workspace, '.git'))
   fs.mkdirSync(path.join(workspace, 'model'))
+  fs.mkdirSync(path.join(workspace, 'agents/packs'), { recursive: true })
+  fs.writeFileSync(path.join(workspace, 'agents/packs/core.md'), 'Core authoring guide\\n')
   fs.writeFileSync(path.join(workspace, 'platform.json'), '{}\\n')
   fs.writeFileSync(path.join(workspace, 'AGENTS.md'), 'Platform authoring guide\\n')
   fs.writeFileSync(path.join(workspace, 'model/workspace.c4'), 'model {}\\n')
   if (process.env.CONFLICT) fs.writeFileSync(path.join(workspace, '.env.example'), 'Platform-owned\\n')
+  if (process.env.INCOMPATIBLE_IMAGE) fs.unlinkSync(path.join(workspace, 'AGENTS.md'))
   if (process.env.FAIL_BOOTSTRAP) process.exit(7)
 }
 if (args.includes('validate') && process.env.FAIL_VALIDATE) process.exit(8)
@@ -100,12 +103,13 @@ test('refuses a symlink target without modifying its destination', async t => {
   assert.deepEqual(await readdir(destination), [])
 })
 
-for (const failure of ['FAIL_BOOTSTRAP', 'FAIL_VALIDATE', 'CONFLICT']) {
+for (const failure of ['FAIL_BOOTSTRAP', 'FAIL_VALIDATE', 'CONFLICT', 'INCOMPATIBLE_IMAGE']) {
   test(`fails explicitly and leaves the target untouched on ${failure}`, async t => {
     const f = await fixture(t)
     const result = f.run({ [failure]: '1' })
     assert.notEqual(result.status, 0)
     if (failure === 'CONFLICT') assert.match(result.stderr, /conflicts with platform-generated file/)
+    if (failure === 'INCOMPATIBLE_IMAGE') assert.match(result.stderr, /use a current approved release/)
     await assert.rejects(readdir(f.target), { code: 'ENOENT' })
     assert.deepEqual(await readdir(f.temporary), [])
   })

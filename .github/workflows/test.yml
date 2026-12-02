@@ -26,4 +26,7 @@ jobs:
         run: |
           docker run --rm --network none \
             --mount "type=bind,source=$PWD,target=/repo,readonly" \
-            --workdir /repo rhysd/actionlint:1.7.7 -color
+            --workdir /repo rhysd/actionlint:1.7.7 -color \
+            .github/workflows/test.yml .github/workflows/validate-model.yml \
+            .github/workflows/verify-model.yml \
+            templates/model-repository/.github/workflows/model.yml

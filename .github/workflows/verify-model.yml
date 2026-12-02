@@ -48,7 +48,7 @@ jobs:
             echo "::error::workspace must be relative to the checkout." >&2
             exit 1
           fi
-          workspace="$(realpath -e -- "$GITHUB_WORKSPACE/$INPUT_WORKSPACE")"
+          workspace="$(cd -- "$GITHUB_WORKSPACE/$INPUT_WORKSPACE" && pwd -P)"
           if [[ "$workspace" != "$GITHUB_WORKSPACE" && "$workspace" != "$GITHUB_WORKSPACE/"* ]] ||
              [[ "$workspace" == *$'\n'* || "$workspace" == *,* || ! -f "$workspace/platform.json" ]]; then
             echo "::error::workspace must stay within the checkout and contain platform.json; commas/newlines are unsupported." >&2
@@ -64,7 +64,13 @@ jobs:
       - name: Pull the approved platform image
         env:
           IMAGE: ${{ inputs.image }}
-        run: docker pull "$IMAGE"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker pull "$IMAGE"; then
+            echo "::error::Check that the digest exists and this repository has GHCR package Actions Read access, or supply an authorised registry-token." >&2
+            exit 1
+          fi
       - name: Verify startup, model APIs, frontend and restart
         env:
           IMAGE: ${{ inputs.image }}
@@ -78,9 +84,14 @@ jobs:
             trap - EXIT
             if docker container inspect "$container" > /dev/null 2>&1; then
               if [[ "$status" -ne 0 ]]; then
-                docker logs --tail 200 "$container" >&2
+                if ! docker logs --tail 200 "$container" >&2; then
+                  echo "::error::Could not read runtime failure logs." >&2
+                fi
               fi
-              docker rm --force --volumes "$container"
+              if ! docker rm --force --volumes "$container"; then
+                echo "::error::Could not remove the smoke container and its disposable volume." >&2
+                status=1
+              fi
             fi
             exit "$status"
           }
@@ -117,18 +128,16 @@ jobs:
             return 1
           }
           version="$(wait_ready)"
-          docker exec "$container" node --input-type=module -e '
+          docker exec -e EXPECTED_MODEL_VERSION="$version" "$container" node --input-type=module -e '
             import assert from "node:assert/strict"
             const base = "http://127.0.0.1:3000"
-            let version
             for (const path of ["/api/v1/model", "/api/v1/model/native"]) {
               const r = await fetch(base + path, { signal: AbortSignal.timeout(15000) })
               assert.equal(r.status, 200, path)
               assert.match(r.headers.get("content-type") ?? "", /application\/json/, path)
               const data = await r.json()
               assert.ok(data.modelVersion?.sha, `${path}: missing model version`)
-              version ??= data.modelVersion.sha
-              assert.equal(data.modelVersion.sha, version)
+              assert.equal(data.modelVersion.sha, process.env.EXPECTED_MODEL_VERSION)
               if (path.endsWith("/native"))
                 assert.ok(Object.keys(data.model?.elements ?? {}).length > 0, "Empty native model")
             }

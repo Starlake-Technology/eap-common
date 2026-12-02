@@ -30,6 +30,13 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   "$EAP_IMAGE" npm run init-workspace -- \
   --path /workspace --org "$2" --packs "${EAP_PACKS:-core,apm}"
 
+for required in platform.json model/workspace.c4 AGENTS.md agents/packs/core.md; do
+  if [[ ! -f "$temporary/workspace/$required" ]]; then
+    echo "Platform image did not generate $required; use a current approved release." >&2
+    exit 1
+  fi
+done
+
 docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev \
   --cap-drop ALL --security-opt no-new-privileges \
   -e MODEL_ROOT=/workspace -e PLATFORM_CONFIG=/workspace/platform.json \

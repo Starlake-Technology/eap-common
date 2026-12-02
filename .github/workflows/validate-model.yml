@@ -48,7 +48,7 @@ jobs:
             echo "::error::workspace must be relative to the checkout." >&2
             exit 1
           fi
-          workspace="$(realpath -e -- "$GITHUB_WORKSPACE/$INPUT_WORKSPACE")"
+          workspace="$(cd -- "$GITHUB_WORKSPACE/$INPUT_WORKSPACE" && pwd -P)"
           if [[ "$workspace" != "$GITHUB_WORKSPACE" && "$workspace" != "$GITHUB_WORKSPACE/"* ]] ||
              [[ "$workspace" == *$'\n'* || "$workspace" == *,* || ! -f "$workspace/platform.json" ]]; then
             echo "::error::workspace must stay within the checkout and contain platform.json; commas/newlines are unsupported." >&2
@@ -64,7 +64,13 @@ jobs:
       - name: Pull the approved platform image
         env:
           IMAGE: ${{ inputs.image }}
-        run: docker pull "$IMAGE"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker pull "$IMAGE"; then
+            echo "::error::Check that the digest exists and this repository has GHCR package Actions Read access, or supply an authorised registry-token." >&2
+            exit 1
+          fi
       - name: Validate all model contracts offline
         env:
           IMAGE: ${{ inputs.image }}
